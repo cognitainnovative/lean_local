@@ -1,0 +1,130 @@
+# ADR-0001 — Lean local-first stack → live Canton Fair DB
+
+Date: 2026-06-03 (updated 2026-06-16)
+Status: Accepted → Updated
+
+## Context
+
+The brief (`docs/_briefing/constructiebeurzen_CLAUD.MD`, §6) recommends Next.js +
+PostgreSQL + Prisma/Drizzle + Tailwind + Docker Compose in a monorepo. CLAUD.MD §2 also
+says: for non-brand/legal/deploy decisions, make a reasonable choice, document it, implement
+it and continue. Stack mechanics are such a decision.
+
+The immediate goal is a **runnable, source-verified local MVP** that a non-technical owner can
+start with `npm install && npm run dev` (no Docker/Postgres setup) and hand to a developer.
+
+## Decision
+
+Build a single **Next.js (App Router) + TypeScript** app with **typed seed data in
+`src/data/` behind a repository layer** (`src/lib/repository.ts`) and **plain CSS** design
+tokens (`src/app/globals.css`) — no database, ORM, Docker or Tailwind at this stage. This
+mirrors the proven approach used for the sister project and keeps the app trivially runnable.
+
+## Consequences
+
+- Pages depend only on the repository, never on the data modules directly. Migrating to
+  PostgreSQL + an ORM later means reimplementing the repository; pages and components are
+  unaffected.
+- No infra to run locally; `npm run build` is the full type-check.
+- Deferred from the brief (developer roadmap): PostgreSQL schema + migrations, Prisma/Drizzle,
+  Postgres full-text + trigram search, the `/apps/worker` crawler, admin UI, Zod validation,
+  Vitest/Playwright. The data model in `src/lib/types.ts` is intentionally close to the brief's
+  table design so the migration is mechanical.
+
+## Migration path to the brief's stack
+
+1. Stand up PostgreSQL (Docker Compose) and an ORM; translate `src/lib/types.ts` into the
+   schema from CLAUD.MD §8.
+2. Move `src/data/*` into seeders; keep the repository function signatures, swap their bodies
+   to query the DB.
+3. Add Postgres full-text search behind the search function.
+4. Add the worker (robots-aware crawl → staging → review) and admin/claim flows.
+
+---
+
+## ADR-0002 — Switch to Canton Fair DB as live data source
+
+Date: 2026-06-16
+Status: Accepted
+
+### Decision
+
+Instead of running a separate migration, point DATABASE_URL directly at the existing
+Canton Fair PostgreSQL database on Railway (`thomas.proxy.rlwy.net:57432`). The Canton Fair
+DB has all exhibitor and product data already. We add the four tables and columns the
+Constructiebeurzen directory needs on top of that existing DB, leaving all Canton Fair data
+intact.
+
+### What was added to the Canton Fair DB (additive only — no drops)
+
+| Change | Detail |
+|---|---|
+| `exhibitors.slug` | VARCHAR(255), nullable, unique (partial index) |
+| `categories.slug` | VARCHAR(255), nullable, unique (partial index) |
+| `categories.icon` | VARCHAR(100), nullable |
+| `categories.description` | TEXT, nullable |
+| `venues` table | New — for Dutch construction fair locations |
+| `trade_shows` table | New — for Dutch construction fair events |
+| `_TradeShowCategories` | Prisma implicit M2M junction (new) |
+| `_TradeShowExhibitors` | Prisma implicit M2M junction (new) |
+
+Script: `npm run db:add-tables` (idempotent, uses IF NOT EXISTS)
+Slug backfill: `npm run db:slugs`
+
+### Prisma schema notes
+
+- `exhibitor_categories` already existed with data → modelled as explicit M2M (`ExhibitorCategory` model)
+- `products` and `product_photos` tables already existed → added as `Product` and `ProductPhoto` models
+- All PKs are `Int @id @default(autoincrement())` matching Canton Fair convention
+- Snake_case columns mapped via `@map` / `@@map` to Canton Fair naming
+
+---
+
+## ADR-0003 — Exhibitor pages, logos, and products
+
+Date: 2026-06-16
+Status: Planned
+
+### Requirements
+
+**Exhibitor logos**
+- Column: `exhibitors.logo_url` (already exists in the Canton Fair DB)
+- Source: Cloudflare R2 bucket
+- URL format: `https://pub-7ffa070d56284a7fa3425977c094cf13.r2.dev/ScrapeData/logos/<id>.jpg`
+- Credentials stored in `.env` under `R2_PUBLIC_BASE_URL`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_ENDPOINT`
+- The `logo_url` field is already surfaced on the `Exhibitor` type and in `toExhibitor()` in `repository.ts`
+
+**Individual exhibitor pages**
+- Route: `/exposanten/[slug]`
+- Each exhibitor gets their own dedicated page
+- Page must show:
+  - Company name, logo, description
+  - Country/region, website, telephone, booth number
+  - Maximum 15 products (title, description, product photo)
+- Each product photo from `product_photos` table (already in DB, already in Prisma schema)
+
+**SEO requirements**
+- `generateMetadata` with title, description, og:image (use logo_url)
+- Structured data: `Organization` + `ItemList` (products) JSON-LD
+- Canonical URL
+- `robots`: index, follow
+- Page slug derived from exhibitor name (already backfilled via `npm run db:slugs`)
+
+### Data already in place
+
+| Need | Status |
+|---|---|
+| `exhibitors.logo_url` | Exists in DB, in Prisma schema, in Exhibitor type |
+| `products` table | Exists in DB, in Prisma schema |
+| `product_photos` table | Exists in DB, in Prisma schema |
+| `getExhibitorBySlug()` | Implemented in repository.ts |
+| Exhibitor slugs | Populated via `npm run db:slugs` |
+
+### Still needed (developer tasks)
+
+1. Create `src/app/exposanten/[slug]/page.tsx` — exhibitor detail page
+2. Create `ExhibitorDetailClient` component with logo, description, products grid
+3. Add `getExhibitorWithProducts(slug)` repository function (exhibitor + top 15 products + photos)
+4. Add JSON-LD structured data component
+5. Add exhibitor listing page at `/exposanten` (optional, for navigation)
+6. Add logo images to any exhibitor that is missing `logo_url` by matching R2 filenames

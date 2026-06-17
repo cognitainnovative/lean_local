@@ -1,0 +1,127 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Category {
+  id                  Int                  @id @default(autoincrement())
+  name                String
+  slug                String?              @unique
+  description         String?
+  icon                String?
+  phase               Int?
+  phaseLabel          String?              @map("phase_label")
+  createdAt           DateTime             @default(now()) @map("created_at")
+  updatedAt           DateTime             @updatedAt @map("updated_at")
+  exhibitorCategories ExhibitorCategory[]
+  tradeshows          TradeShow[]          @relation("TradeShowCategories")
+  products            Product[]
+
+  @@map("categories")
+}
+
+model Venue {
+  id         Int         @id @default(autoincrement())
+  name       String
+  city       String
+  country    String
+  address    String
+  createdAt  DateTime    @default(now()) @map("created_at")
+  updatedAt  DateTime    @updatedAt @map("updated_at")
+  tradeshows TradeShow[]
+
+  @@map("venues")
+}
+
+model Exhibitor {
+  id                  Int                  @id @default(autoincrement())
+  name                String
+  slug                String?              @unique
+  email               String?
+  description         String?
+  companyWebsite      String?              @map("company_website")
+  boothNumber         String?              @map("booth_number")
+  hall                String?
+  floor               String?
+  logoUrl             String?              @map("logo_url")
+  countryRegion       String?              @map("country_region")
+  telephone           String?
+  deletedAt           DateTime?            @map("deleted_at")
+  createdAt           DateTime             @default(now()) @map("created_at")
+  updatedAt           DateTime             @updatedAt @map("updated_at")
+  exhibitorCategories ExhibitorCategory[]
+  tradeshows          TradeShow[]          @relation("TradeShowExhibitors")
+  products            Product[]
+  productPhotos       ProductPhoto[]
+
+  @@map("exhibitors")
+}
+
+// Maps to the existing exhibitor_categories table (has data — do not drop)
+model ExhibitorCategory {
+  id          Int       @id @default(autoincrement())
+  exhibitorId Int       @map("exhibitor_id")
+  exhibitor   Exhibitor @relation(fields: [exhibitorId], references: [id])
+  categoryId  Int       @map("category_id")
+  category    Category  @relation(fields: [categoryId], references: [id])
+
+  @@map("exhibitor_categories")
+}
+
+model TradeShow {
+  id              Int         @id @default(autoincrement())
+  name            String
+  slug            String      @unique
+  description     String
+  longDescription String      @map("long_description")
+  startDate       String      @map("start_date")
+  endDate         String      @map("end_date")
+  venueId         Int         @map("venue_id")
+  venue           Venue       @relation(fields: [venueId], references: [id])
+  website         String?
+  featured        Boolean     @default(false)
+  ticketPrice     String?     @map("ticket_price")
+  createdAt       DateTime    @default(now()) @map("created_at")
+  updatedAt       DateTime    @updatedAt @map("updated_at")
+  categories      Category[]  @relation("TradeShowCategories")
+  exhibitors      Exhibitor[] @relation("TradeShowExhibitors")
+
+  @@map("trade_shows")
+}
+
+model Product {
+  id               Int            @id @default(autoincrement())
+  exhibitorId      Int            @map("exhibitor_id")
+  exhibitor        Exhibitor      @relation(fields: [exhibitorId], references: [id])
+  categoryId       Int?           @map("category_id")
+  category         Category?      @relation(fields: [categoryId], references: [id])
+  title            String
+  titleClean       String?        @map("title_clean")
+  description      String?
+  descriptionClean String?        @map("description_clean")
+  priceLabel       String?        @map("price_label")
+  keywords         String?
+  createdAt        DateTime       @default(now()) @map("created_at")
+  updatedAt        DateTime       @updatedAt @map("updated_at")
+  photos           ProductPhoto[]
+
+  @@map("products")
+}
+
+model ProductPhoto {
+  id          Int       @id @default(autoincrement())
+  productId   Int?      @map("product_id")
+  product     Product?  @relation(fields: [productId], references: [id])
+  exhibitorId Int       @map("exhibitor_id")
+  exhibitor   Exhibitor @relation(fields: [exhibitorId], references: [id])
+  photoUrl    String    @map("photo_url")
+  caption     String?
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  @@map("product_photos")
+}

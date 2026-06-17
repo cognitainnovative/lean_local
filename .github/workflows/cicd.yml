@@ -1,0 +1,85 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [main, stag]
+    tags: ["v*"]
+  pull_request:
+    branches: [main, stag]
+
+# Required GitHub repository secrets:
+#   RAILWAY_TOKEN_STAG — Railway project token scoped to staging environment
+#   RAILWAY_TOKEN_PROD — Railway project token scoped to production environment
+#   RAILWAY_PROJECT_ID — Railway Dashboard → Project Settings → General
+#   RAILWAY_SERVICE_ID — Railway Dashboard → Service Settings (check URL bar)
+#
+# Branch → environment mapping:
+#   main → production
+#   stag → staging
+
+jobs:
+
+  ci:
+    name: Lint, Type Check & Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Type check
+        run: npm run type-check
+
+      - name: Build
+        run: npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: 1
+
+  deploy-staging:
+    if: github.ref == 'refs/heads/stag' && github.event_name == 'push'
+    needs: ci
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install Railway CLI
+        run: npm install -g @railway/cli
+
+      - name: Deploy to Railway (staging)
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN_STAG }}
+        run: |
+          railway up \
+            --project ${{ secrets.RAILWAY_PROJECT_ID }} \
+            --service ${{ secrets.RAILWAY_SERVICE_ID }} \
+            --environment staging \
+            --detach
+
+  deploy-production:
+    if: (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && github.event_name == 'push'
+    needs: ci
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install Railway CLI
+        run: npm install -g @railway/cli
+
+      - name: Deploy to Railway (production)
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN_PROD }}
+        run: |
+          railway up \
+            --project ${{ secrets.RAILWAY_PROJECT_ID }} \
+            --service ${{ secrets.RAILWAY_SERVICE_ID }} \
+            --environment production \
+            --detach
